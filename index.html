@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Dominó Online (Corrigido)</title>
+<script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+<style>
+    :root { --bg-color: #2e7d32; --tile-color: #fff; --dot-color: #000; }
+    body { font-family: sans-serif; background-color: var(--bg-color); color: white; margin: 0; overflow: hidden; touch-action: manipulation; }
+    .screen { display: none; height: 100vh; flex-direction: column; align-items: center; justify-content: center; padding: 10px; text-align: center; box-sizing: border-box; }
+    .active { display: flex; }
+    
+    input, button { font-size: 1.1rem; padding: 12px; margin: 8px; border-radius: 8px; border: none; width: 90%; max-width: 320px; }
+    button { background: #ffeb3b; color: #333; font-weight: bold; cursor: pointer; box-shadow: 0 4px #fbc02d; transition: 0.2s; }
+    button:active { transform: translateY(4px); box-shadow: 0 0; }
+    button:disabled { background: #aaa; color: #666; cursor: not-allowed; box-shadow: none; transform: none; }
+    
+    #game-ui { justify-content: space-between; padding: 0; }
+    #status-bar { background: rgba(0,0,0,0.6); width: 100%; padding: 8px 0; font-size: 0.9rem; z-index: 10; }
+    #info-game { display:flex; justify-content: space-around; width: 100%; }
+    
+    #table-area { flex-grow: 1; width: 100%; overflow: auto; background: rgba(0,0,0,0.1); display: flex; align-items: center; padding: 40px; position: relative; }
+    #board-container { display: flex; align-items: center; margin: auto; min-width: 100%; min-height: 100%; }
+    
+    #hand-area { height: 110px; background: rgba(0,0,0,0.4); width: 100%; display: flex; overflow-x: auto; align-items: center; padding: 5px; box-sizing: border-box; }
+    
+    /* Botão Flutuante de Ação (Comprar/Passar) */
+    #action-container { position: absolute; bottom: 130px; right: 20px; z-index: 20; display: none; }
+    #btn-action { width: auto; padding: 15px 30px; background: #ff5722; color: white; box-shadow: 0 4px #bf360c; }
+    
+    .tile { 
+        width: 34px; height: 68px; background: var(--tile-color); color: var(--dot-color); 
+        border-radius: 4px; display: flex; flex-direction: column; justify-content: space-between; 
+        margin: 4px; box-shadow: 2px 2px 5px rgba(0,0,0,0.5); flex-shrink: 0; cursor: pointer; 
+        position: relative; border: 1px solid #ccc;
+    }
+    .tile.horizontal { width: 68px; height: 34px; flex-direction: row; }
+    .half { flex: 1; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 1.2rem; border-bottom: 1px solid #ccc; }
+    .tile.horizontal .half { border-bottom: none; border-right: 1px solid #ccc; }
+    
+    #modal { position: fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.8); display:none; justify-content:center; align-items:center; z-index:99; }
+    #modal-content { background:white; color:black; padding:20px; border-radius:10px; text-align:center; max-width: 80%; }
+</style>
+</head>
+<body>
+
+<div id="screen-menu" class="screen active">
+    <h1>Dominó Online</h1>
+    <div id="host-controls">
+        <p>Criar Sala (Host):</p>
+        <input type="text" id="create-pass" placeholder="Crie uma Senha" maxlength="10">
+        <button id="btn-create" onclick="criarSala()">Criar Sala</button>
+    </div>
+    <div id="join-controls" style="display:none;">
+        <p>Entrar na Sala:</p>
+        <p style="color:#ffeb3b; font-weight:bold;" id="room-id-display"></p>
+        <input type="text" id="join-pass" placeholder="Senha da Sala">
+        <button onclick="entrarSala()">Entrar</button>
+        <br><small onclick="location.href=location.href.split('?')[0]" style="color:#ccc; cursor:pointer">Voltar</small>
+    </div>
+    <p id="msg-erro" style="color: #ff8a80; font-weight:bold;"></p>
+</div>
+
+<div id="screen-lobby" class="screen">
+    <h2>Sala de Espera</h2>
+    <p>Envie o link para o oponente:</p>
+    <input type="text" id="share-link" readonly onclick="this.select()" style="background:#fff; color:#000; font-size:0.9rem;">
+    
+    <div style="margin: 20px 0; padding: 10px; background: rgba(0,0,0,0.2); border-radius: 8px;">
+        <p>Jogadores: <strong id="player-count">1</strong>/4</p>
+        <p style="font-size: 0.8rem; color: #ffeb3b;" id="status-lobby-msg">Aguardando...</p>
+        <ul id="player-list" style="list-style: none; padding: 0;"></ul>
+    </div>
+
+    <button id="btn-start" onclick="iniciarJogo()" style="display:none; background:#4caf50; color:white;">Iniciar Jogo</button>
+    <p id="lobby-wait-msg" style="font-size:0.9rem; color:#ccc">Aguardando o Host iniciar...</p>
+</div>
+
+<div id="screen-game" class="screen" id="game-ui">
+    <div id="status-bar">
+        <div id="info-game">
+            <span>Vez de: <b id="turn-display" style="color:#ffeb3b">...</b></span>
+            <span>Monte: <b id="deck-count">0</b></span>
+        </div>
+    </div>
+    
+    <div id="table-area">
+        <div id="board-container"></div>
+    </div>
+    
+    <div id="action-container">
+        <button id="btn-action" onclick="realizarAcaoExtra()">Comprar</button>
+    </div>
+
+    <div id="hand-area"></div>
+</div>
+
+<div id="modal">
+    <div id="modal-content">
+        <h2 id="winner-msg">Fim!</h2>
+        <button onclick="location.href=location.href.split('?')[0]">Novo Jogo</button>
+    </div>
+</div>
+
+<script>
+/** Lógica P2P com PeerJS e Regras de Dominó **/
+
+// Variáveis Globais
+let myId = null;
+let hostId = null;
+let peer = null;
+let conn = null; 
+let connections = []; 
+let isHost = false;
+let gamePassword = "";
+
+// Estado
+let gameState = {
+    players: [], // {id, name, hand: []}
+    board: [], 
+    deck: [],    // Peças para comprar
+    turnIndex: 0,
+    started: false,
+    winner: null
+};
+
+// Áudio
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSound(type) {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gainNode = audioCtx.createGain();
+    osc.connect(gainNode);
+    gainNode.connect(audioCtx.destination);
+    
+    if (type === 'place') { 
+        osc.frequency.setValueAtTime(600, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.1);
+        gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+    } else if (type === 'turn') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(440, audioCtx.currentTime);
+        gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gainNode.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.5);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.5);
+    }
+}
+
+// Inicialização e Rotas
+const urlParams = new URLSearchParams(window.location.search);
+const roomParam = urlParams.get('room');
+
+if (roomParam) {
+    isHost = false;
+    hostId = roomParam;
+    document.getElementById('host-controls').style.display = 'none';
+    document.getElementById('join-controls').style.display = 'block';
+    document.getElementById('room-id-display').innerText = "Sala: " + hostId;
+} else {
+    isHost = true;
+    document.getElementById('host-controls').style.display = 'block';
+    document.getElementById('join-controls').style.display = 'none';
+}
+
+// --- CONEXÃO ---
+function criarSala() {
+    const pass = document.getElementById('create-pass').value;
+    if(!pass) return alert("Crie uma senha!");
+    gamePassword = pass;
+
+    document.getElementById('btn-create').innerText = "Criando...";
+    document.getElementById('btn-create').disabled = true;
+
+    peer = new Peer(null, { debug: 1 });
+    
+    peer.on('open', (id) => {
+        myId = id;
+        hostId = id;
+        gameState.players.push({ id: myId, name: "Host (Você)", hand: [] });
+        
+        mostrarTela('screen-lobby');
+        atualizarLobbyUI(gameState);
+        
+        const fullLink = window.location.href.split('?')[0] + "?room=" + id;
+        window.history.pushState({path: fullLink}, '', fullLink);
+        document.getElementById('share-link').value = fullLink;
+        
+        // Host vê o botão iniciar
+        document.getElementById('btn-start').style.display = 'block';
+        document.getElementById('lobby-wait-msg').style.display = 'none';
+    });
+
+    peer.on('connection', (c) => {
+        c.on('data', (data) => handleDataHost(c, data));
+    });
+}
+
+function entrarSala() {
+    const pass = document.getElementById('join-pass').value;
+    if(!pass) return alert("Digite a senha!");
+
+    peer = new Peer(null, { debug: 1 });
+    
+    peer.on('open', (id) => {
+        myId = id;
+        conn = peer.connect(hostId);
+        conn.on('open', () => conn.send({ type: 'LOGIN', pass: pass, id: myId }));
+        conn.on('data', (data) => handleDataClient(data));
+        conn.on('close', () => alert("Desconectado do Host"));
+    });
+}
+
+// --- LÓGICA DE DADOS ---
+function handleDataHost(conn, data) {
+    if (data.type === 'LOGIN') {
+        if (gameState.started) return conn.send({ type: 'ERROR', msg: 'Jogo em andamento!' });
+        if (data.pass === gamePassword) {
+            if (gameState.players.length >= 4) return conn.send({ type: 'ERROR', msg: 'Sala cheia!' });
+            
+            connections.push(conn);
+            gameState.players.push({ id: data.id, name: "Jogador " + (gameState.players.length + 1), hand: [] });
+            
+            conn.send({ type: 'LOGIN_OK', state: gameState });
+            broadcastState();
+        } else {
+            conn.send({ type: 'ERROR', msg: 'Senha incorreta!' });
+        }
+    } else if (data.type === 'PLAY_MOVE') {
+        processarJogada(data.piece, data.side, data.playerId);
+    } else if (data.type === 'ACTION_EXTRA') {
+        processarAcaoExtra(data.playerId);
+    }
+}
+
+function handleDataClient(data) {
+    if (data.type === 'ERROR') alert(data.msg);
+    else if (data.type === 'LOGIN_OK' || data.type === 'UPDATE_STATE') {
+        gameState = data.state;
+        if (!gameState.started) {
+            mostrarTela('screen-lobby');
+            atualizarLobbyUI(gameState);
+        } else {
+            // AQUI É ONDE O CLIENTE MUDA DE TELA
+            mostrarTela('screen-game');
+            renderGame();
+        }
+    }
+}
+
+function broadcastState() {
+    connections.forEach(c => c.send({ type: 'UPDATE_STATE', state: gameState }));
+    
+    // O HOST TAMBÉM PRECISA RENDERIZAR
+    if(gameState.started) {
+        // Se a tela não estiver ativa, ative-a
+        if(document.getElementById('screen-game').style.display !== 'flex') {
+             mostrarTela('screen-game');
+        }
+        renderGame();
+    }
+    else atualizarLobbyUI(gameState);
+}
+
+// --- REGRAS DO JOGO ---
+function iniciarJogo() {
+    if (gameState.players.length < 2) return alert("Precisa de pelo menos 2 jogadores!");
+    
+    // Gerar e Embaralhar
+    let deck = [];
+    for(let i=0; i<=6; i++) for(let j=i; j<=6; j++) deck.push({v1: i, v2: j});
+    deck.sort(() => Math.random() - 0.5);
+
+    // Distribuir 7 para cada
+    gameState.players.forEach(p => p.hand = deck.splice(0, 7));
+    gameState.deck = deck; // O resto vira monte para compra
+    
+    gameState.started = true;
+    gameState.turnIndex = 0;
+    
+    // CORREÇÃO PRINCIPAL: Host muda de tela explicitamente
+    mostrarTela('screen-game');
+    
+    broadcastState();
+}
+
+// Encaixa função auxiliar para checagem visual
+function encaixa(piece, board, side) {
+    if (board.length === 0) return true;
+    const edge = side === 'left' ? board[0].v1 : board[board.length-1].v2;
+    return (piece.v2 === edge || piece.v1 === edge);
+}
+
+function processarJogada(piece, side, playerId) {
+    const pIndex = gameState.players.findIndex(p => p.id === playerId);
+    if (gameState.players[gameState.turnIndex].id !== playerId) return; // Não é a vez
+    
+    // Validar movimento
+    let valid = false;
+    let playedPiece = { ...piece };
+
+    if (gameState.board.length === 0) valid = true;
+    else {
+        const leftEdge = gameState.board[0].v1;
+        const rightEdge = gameState.board[gameState.board.length-1].v2;
+
+        if (side === 'left') {
+            if (piece.v2 === leftEdge) valid = true;
+            else if (piece.v1 === leftEdge) { playedPiece = {v1: piece.v2, v2: piece.v1}; valid = true; }
+        } else {
+            if (piece.v1 === rightEdge) valid = true;
+            else if (piece.v2 === rightEdge) { playedPiece = {v1: piece.v2, v2: piece.v1}; valid = true; }
+        }
+    }
+
+    if (valid) {
+        if (side === 'left' || gameState.board.length === 0) gameState.board.unshift(playedPiece);
+        else gameState.board.push(playedPiece);
+
+        // Remove da mão
+        const p = gameState.players[pIndex];
+        const handIdx = p.hand.findIndex(h => (h.v1 === piece.v1 && h.v2 === piece.v2));
+        if (handIdx > -1) p.hand.splice(handIdx, 1);
+
+        if (p.hand.length === 0) {
+            gameState.winner = p.name;
+            finalizarJogo();
+        } else {
+            proximoTurno();
+        }
+        return true; // Sucesso
+    }
+    return false; // Falha
+}
+
+function processarAcaoExtra(playerId) {
+    // Comprar ou Passar
+    if (gameState.players[gameState.turnIndex].id !== playerId) return;
+    
+    const p = gameState.players.find(pl => pl.id === playerId);
+    
+    if (gameState.deck.length > 0) {
+        // COMPRAR
+        const card = gameState.deck.pop();
+        p.hand.push(card);
+        // Não passa a vez, o jogador tenta jogar a carta que comprou
+        broadcastState();
+    } else {
+        // PASSAR (Monte vazio)
+        proximoTurno();
+    }
+}
+
+function proximoTurno() {
+    gameState.turnIndex = (gameState.turnIndex + 1) % gameState.players.length;
+    playSound('place');
+    broadcastState();
+}
+
+function finalizarJogo() {
+    broadcastState();
+}
+
+// --- INTERFACE ---
+function mostrarTela(id) {
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+}
+
+function atualizarLobbyUI(state) {
+    document.getElementById('player-count').innerText = state.players.length;
+    const list = document.getElementById('player-list');
+    list.innerHTML = "";
+    state.players.forEach(p => {
+        const li = document.createElement('li');
+        li.innerText = p.name + (p.id === myId ? " (Você)" : "");
+        li.style.padding = "5px";
+        list.appendChild(li);
+    });
+
+    const msg = document.getElementById('status-lobby-msg');
+    const btn = document.getElementById('btn-start');
+    
+    // Permite iniciar com 2 jogadores
+    if (state.players.length >= 2) {
+        msg.innerText = "Pronto para iniciar!";
+        msg.style.color = "#4caf50";
+        if (isHost) {
+            btn.style.display = "inline-block";
+            btn.disabled = false;
+        }
+    } else {
+        msg.innerText = "Aguardando oponente (Mínimo 2)...";
+        msg.style.color = "#ffeb3b";
+        if (isHost) btn.style.display = "none";
+    }
+}
+
+function renderGame() {
+    const currentPlayer = gameState.players[gameState.turnIndex];
+    document.getElementById('turn-display').innerText = currentPlayer.name;
+    document.getElementById('deck-count').innerText = gameState.deck.length;
+
+    // Toca som se for minha vez
+    if (currentPlayer.id === myId) playSound('turn');
+
+    // Desenha Mesa
+    const boardDiv = document.getElementById('board-container');
+    boardDiv.innerHTML = "";
+    gameState.board.forEach(tile => {
+        const div = document.createElement('div');
+        div.className = 'tile horizontal'; // Mesa sempre deitada para simplificar
+        div.innerHTML = `<div class="half">${tile.v1}</div><div class="half">${tile.v2}</div>`;
+        boardDiv.appendChild(div);
+    });
+
+    // Desenha Mão
+    const myHandDiv = document.getElementById('hand-area');
+    myHandDiv.innerHTML = "";
+    const me = gameState.players.find(p => p.id === myId);
+    
+    let canPlayAny = false;
+
+    if (me) {
+        me.hand.forEach(tile => {
+            const div = document.createElement('div');
+            div.className = 'tile';
+            div.innerHTML = `<div class="half">${tile.v1}</div><div class="half">${tile.v2}</div>`;
+            
+            // Verifica se essa peça serve (apenas visual)
+            const fitsLeft = encaixa(tile, gameState.board, 'left');
+            const fitsRight = encaixa(tile, gameState.board, 'right');
+            
+            if (fitsLeft || fitsRight) {
+                div.style.border = "2px solid #ffeb3b";
+                canPlayAny = true;
+            }
+
+            div.onclick = () => {
+                if (currentPlayer.id !== myId) return;
+                // Tenta jogar (simplificado: tenta direita, se falhar, esquerda)
+                if (isHost) {
+                     if(!processarJogada(tile, 'right', myId)) processarJogada(tile, 'left', myId);
+                } else {
+                     conn.send({ type: 'PLAY_MOVE', piece: tile, side: 'right', playerId: myId });
+                     // Hack para funcionar mobile: manda as duas opções com delay minimo
+                     setTimeout(() => conn.send({ type: 'PLAY_MOVE', piece: tile, side: 'left', playerId: myId }), 50);
+                }
+            };
+            myHandDiv.appendChild(div);
+        });
+    }
+
+    // BOTÃO DE COMPRAR / PASSAR
+    // Só mostra se for minha vez E eu não tiver peças válidas
+    const btnAction = document.getElementById('btn-action');
+    const containerAction = document.getElementById('action-container');
+    
+    if (currentPlayer.id === myId && !canPlayAny && !gameState.winner) {
+        containerAction.style.display = 'block';
+        if (gameState.deck.length > 0) {
+            btnAction.innerText = "COMPRAR PEÇA (" + gameState.deck.length + ")";
+            btnAction.style.background = "#ff9800";
+        } else {
+            btnAction.innerText = "PASSAR A VEZ";
+            btnAction.style.background = "#f44336";
+        }
+    } else {
+        containerAction.style.display = 'none';
+    }
+
+    // Fim de Jogo
+    if (gameState.winner) {
+        document.getElementById('modal').style.display = 'flex';
+        document.getElementById('winner-msg').innerText = "Vencedor: " + gameState.winner;
+    }
+}
+
+function realizarAcaoExtra() {
+    if (isHost) processarAcaoExtra(myId);
+    else conn.send({ type: 'ACTION_EXTRA', playerId: myId });
+}
+
+document.addEventListener('dblclick', function(event) { event.preventDefault(); }, { passive: false });
+</script>
+</body>
+</html>
